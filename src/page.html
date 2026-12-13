@@ -28,11 +28,17 @@ header h1{font-size:18px;margin:0;font-weight:900}
 .menu label{justify-content:flex-start}.menu .btn{align-self:flex-start}
 .lesson{border:2px solid var(--ink);border-radius:10px;padding:12px 16px 14px;margin:0 0 10px;background:var(--bg)}
 .lesson .lh{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.lesson .no{font:800 13px/1 var(--mono);background:var(--ink);color:var(--bg);border-radius:6px;padding:5px 8px}
-.lesson h2{font-size:18px;margin:0;flex:1 1 auto}.lesson .nav{display:flex;gap:6px}
-.lesson .body{font-size:14px;line-height:1.75;margin-top:8px}.lesson .body p{margin:0 0 8px}.lesson .body ul{margin:4px 0 8px;padding-left:1.3em}
+.lesson h2{font-size:18px;margin:0;flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lesson .nav{display:flex;gap:6px}
+.lesson .body{font-size:14px;line-height:1.75;margin-top:8px;height:var(--gv-lh,210px);min-height:60px;overflow:auto;resize:vertical;padding-right:6px}.lesson .body p{margin:0 0 8px}.lesson .body ul{margin:4px 0 8px;padding-left:1.3em}
 .lesson .body .ent{border-left:4px solid var(--ac);background:var(--pan);padding:6px 10px;border-radius:0 6px 6px 0;margin:6px 0 8px}
 .lesson pre{background:var(--pan);border-radius:6px;padding:8px 10px;font:12.5px/1.55 var(--mono);overflow:auto;max-height:220px;margin:6px 0 8px;white-space:pre-wrap;overflow-wrap:anywhere}
 .tl .lt{display:block;font-weight:700;color:var(--ink)}
+.fh{display:flex;align-items:center;margin:0;min-height:26px}
+.fold{background:none;border:0;padding:3px 2px;font:700 12.5px/1.3 "Noto Sans JP",system-ui,sans-serif;color:var(--mut);cursor:pointer;display:inline-flex;gap:6px;align-items:center}
+.fold:hover,.fold:focus-visible{color:var(--ink)}.fold::before{content:"▾";display:inline-block;transition:transform .15s}
+.fold[aria-expanded=false]::before{transform:rotate(-90deg)}.fold small{font-weight:400}
+.folded{display:none!important}
+.note .fh{margin:-4px 0 2px}
 .btn{background:var(--bg);border:1.5px solid var(--ln);border-radius:6px;font-size:12.5px;padding:3px 10px;cursor:pointer;min-height:32px}.btn:hover{border-color:var(--ink)}
 .note{background:var(--pan);border-bottom:1.5px solid var(--ln);padding:10px 16px;font-size:13.5px}
 /* ---- レイアウトとサイズ調整 ---- */
@@ -597,7 +603,11 @@ const LESSON_IDS=()=>H.map(x=>x.id).filter(id=>LESSON(id));
 function stepLesson(d){const ids=LESSON_IDS();if(!ids.length)return;let i=ids.indexOf(S.cur);
   if(i<0){i=d>0?ids.findIndex(x=>x>S.cur):ids.length-1-[...ids].reverse().findIndex(x=>x<S.cur);if(i<0||i>=ids.length)return;}else i+=d;
   if(i<0||i>=ids.length)return;$('follow').checked=false;select(ids[i]);
-  const b=$('tl').querySelector('button.sel');if(b)b.scrollIntoView({block:'nearest'});}
+  const b=$('tl').querySelector('button.sel');if(b)revealInList(b);}
+// 選んだ行が見えるように、履歴の欄の中だけをスクロールする（ページ全体は動かさない）
+function revealInList(b){let sc=b.parentElement;while(sc&&sc!==document.body){const o=getComputedStyle(sc).overflowY;if((o==='auto'||o==='scroll')&&sc.scrollHeight>sc.clientHeight)break;sc=sc.parentElement;}
+  if(!sc||sc===document.body)return;const r=b.getBoundingClientRect(),c=sc.getBoundingClientRect();
+  if(r.top<c.top)sc.scrollTop-=c.top-r.top+8;else if(r.bottom>c.bottom)sc.scrollTop+=r.bottom-c.bottom+8;}
 function renderLesson(e){const el=$('lesson'),ls=LESSON(e.id);if(!el)return;
   if(!ls){el.hidden=!(SAMPLE&&SAMPLE.lessons);if(!el.hidden)el.innerHTML=`<div class="lh"><h2 style="color:var(--mut);font-size:15px">（この変化には説明がありません。前後のステップの途中の状態です）</h2><div class="nav"><button type="button" class="btn" data-go="-1">← 前へ</button><button type="button" class="btn" data-go="1">次へ →</button></div></div>`;return;}
   const ids=LESSON_IDS(),i=ids.indexOf(e.id);el.hidden=false;
@@ -640,6 +650,20 @@ $('zoom').addEventListener('input',ev=>setZoom(ev.target.value/100));
 $('fit').addEventListener('change',ev=>{opt.fit=ev.target.checked;rerender();saveLayout();});
 $('maxc').addEventListener('change',ev=>{opt.maxc=Math.max(5,Math.min(2000,+ev.target.value||60));ev.target.value=opt.maxc;rerender();saveLayout();});
 $('dag').addEventListener('wheel',ev=>{if(!(ev.ctrlKey||ev.metaKey))return;ev.preventDefault();setZoom(+$('zoom').value/100+(ev.deltaY<0?0.05:-0.05));},{passive:false});
+// ================================================================ 欄の折りたたみ（見出しをクリック。状態は保存）
+const FOLD_KEY='gitviz-fold',FOLD=(()=>{try{return JSON.parse(store.get(FOLD_KEY)||'{}');}catch(_){return {};}})();
+function foldable(key,label,targets,host){
+  const els=targets.map(t=>typeof t==='string'?$(t)||document.querySelector(t):t).filter(Boolean);if(!els.length)return;
+  const h=document.createElement('div');h.className='fh';h.dataset.fold=key;
+  h.innerHTML=`<button type="button" class="fold" aria-expanded="true">${label}</button>`;
+  (host||els[0]).before(h);const b=h.firstChild;
+  const set=open=>{b.setAttribute('aria-expanded',open?'true':'false');els.forEach(el=>el.classList.toggle('folded',!open));
+    const sm=b.querySelector('small');if(sm)sm.textContent=open?'':'（折りたたみ中）';};
+  b.innerHTML=label+' <small></small>';set(FOLD[key]!==true);
+  b.addEventListener('click',()=>{const open=b.getAttribute('aria-expanded')!=='true';FOLD[key]=!open;store.set(FOLD_KEY,JSON.stringify(FOLD));set(open);});}
+foldable('sum','変化の要約',['sum','sp-s']);
+foldable('legend','凡例',['.legend']);
+foldable('info','選んでいるもの・カーソルの説明',['info']);
 $('resetsz').addEventListener('click',()=>{['--gv-aw','--gv-sh','--gv-dh'].forEach(k=>root.style.removeProperty(k));opt.fit=true;opt.zoom=1;$('fit').checked=true;store.del(LS);rerender();});
 try{const s=JSON.parse(store.get(LS)||'null');if(s){['aw','sh','dh'].forEach(k=>{if(s[k])root.style.setProperty('--gv-'+k,s[k]);});opt.fit=s.fit!==false;opt.zoom=s.zoom||1;opt.alledges=!!s.alledges;$('alledges').checked=opt.alledges;opt.tidy=s.tidy!==false;$('tidy').checked=opt.tidy;opt.anim=s.anim!==false;$('anim').checked=opt.anim;if(s.maxc){opt.maxc=s.maxc;$('maxc').value=s.maxc;}$('fit').checked=opt.fit;$('zoom').value=Math.round(opt.zoom*100);}}catch(_){}
 function setTheme(v){if(v)root.setAttribute('data-theme',v);else root.removeAttribute('data-theme');$('theme').value=v||'';store.set('gitviz-theme',v||'');}
@@ -654,7 +678,8 @@ function loadState(j){Object.assign(O,j.objs);H=j.history;$('repo').textContent=
   if(H.length)select(keep?S.cur:H[H.length-1].id);else renderTL();}
 if(SAMPLE){
   $('conn').innerHTML='<span class="dot"></span>サンプル（記録した状態を再生）';
-  $('note').hidden=false;$('note').innerHTML=SAMPLE.note||'';
+  $('note').hidden=false;$('note').innerHTML='<div id="note-body">'+(SAMPLE.note||'')+'</div>';foldable('note','案内',['note-body']);
+  if(SAMPLE.lessons)foldable('lesson','このステップの説明',['lesson']);
   $('followL').style.display='none';$('follow').checked=false;
   loadState(SAMPLE.state);
   if(SAMPLE.lessons){const ids=LESSON_IDS();if(ids.length)select(ids[0]);}
