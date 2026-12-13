@@ -876,6 +876,13 @@ header h1{font-size:18px;margin:0;font-weight:900}
 .ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-left:auto;font-size:13px}
 .ctl label{display:inline-flex;gap:6px;align-items:center;cursor:pointer;min-height:32px}
 .ctl input[type=checkbox]{width:16px;height:16px;accent-color:var(--ac)}.ctl input[type=range]{width:110px;accent-color:var(--ac)}
+.menuw{position:relative}
+.hb{display:inline-flex;align-items:center;gap:7px;font-weight:700}.hb .bars{display:inline-grid;gap:3px}.hb .bars i{display:block;width:14px;height:2px;background:currentColor;border-radius:1px}
+.hb[aria-expanded=true]{border-color:var(--ink);background:var(--pan)}
+.menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;background:var(--bg);border:1.5px solid var(--ink);border-radius:10px;padding:8px 14px 12px;min-width:270px;display:flex;flex-direction:column;gap:2px;box-shadow:0 10px 30px rgba(0,0,0,.18)}
+.menu[hidden]{display:none}
+.menu h4{margin:8px 0 2px;font-size:11px;letter-spacing:.04em;color:var(--mut);border-top:1px solid var(--ln);padding-top:8px}.menu h4:first-child{border-top:0;padding-top:0;margin-top:2px}
+.menu label{justify-content:flex-start}.menu .btn{align-self:flex-start}
 .btn{background:var(--bg);border:1.5px solid var(--ln);border-radius:6px;font-size:12.5px;padding:3px 10px;cursor:pointer;min-height:32px}.btn:hover{border-color:var(--ink)}
 .note{background:var(--pan);border-bottom:1.5px solid var(--ln);padding:10px 16px;font-size:13.5px}
 /* ---- レイアウトとサイズ調整 ---- */
@@ -964,15 +971,25 @@ main{padding:14px 18px 40px}
 <h1>gitviz</h1><span class="repo" id="repo"></span><span id="conn"><span class="dot off"></span>接続中…</span>
 <div class="ctl">
 <label id="followL"><input type="checkbox" id="follow" checked>最新に追従</label>
+<div class="menuw">
+<button type="button" id="menubtn" class="btn hb" aria-haspopup="true" aria-expanded="false" aria-controls="menu" title="設定"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>設定</button>
+<div class="menu" id="menu" role="group" aria-label="設定" hidden>
+<h4>拡大・表示</h4>
 <label>拡大率 <input type="range" id="zoom" min="40" max="150" step="5" value="100"><span id="zv" class="m" style="min-width:4em">自動</span></label>
 <label><input type="checkbox" id="fit" checked>幅に合わせる</label>
 <label title="新しい順にこの数だけコミットを描き、そこから辿れる tree と blob を表示する">表示コミット数 <input type="number" id="maxc" min="5" max="2000" step="5" value="60" class="btn" style="width:76px"></label>
-<button type="button" id="resetsz" class="btn">サイズを戻す</button>
-<label>表示 <select id="theme" class="btn"><option value="">自動</option><option value="light">ライト</option><option value="dark">ダーク</option></select></label>
+<label>配色 <select id="theme" class="btn"><option value="">自動</option><option value="light">ライト</option><option value="dark">ダーク</option></select></label>
+<h4>グラフ</h4>
 <label title="オフのときは、選んでいるコミットの線と、カーソルを乗せたノードの線だけを描く"><input type="checkbox" id="alledges">すべての線</label>
 <label title="オン：分岐の線は親のすぐ下で子の列に移り、子の列を下りる（線が重なりにくい）。オフ：子のすぐ手前で曲がる（以前の描き方）"><input type="checkbox" id="tidy" checked>列を見やすく</label>
 <label><input type="checkbox" id="blobs" checked>blob を表示</label>
 <label><input type="checkbox" id="unreach" checked>辿れないものも表示</label>
+<h4>動き</h4>
+<label title="変化を、Git が書く順（tree・blob → commit → 参照）に動かして見せる。OS の「視差効果を減らす」がオンのときは動かさない"><input type="checkbox" id="anim" checked>滑らかに遷移</label>
+<h4>レイアウト</h4>
+<button type="button" id="resetsz" class="btn">サイズを戻す</button>
+</div>
+</div>
 </div>
 </header>
 <div class="note" id="note" hidden></div>
@@ -1016,7 +1033,7 @@ const SAMPLE=(()=>{const el=$('sample');return el?JSON.parse(el.textContent):nul
 const O={};                 // ハッシュ -> オブジェクト（t, e / tree, p, s, ts / o, n）
 let H=[];                   // 変化の履歴
 const S={cur:null,selC:null,snap:null,pick:null};   // 表示中の変化・選択中のコミット・スナップショット表示・クリックしたノード
-const opt={blobs:true,unreach:true,fit:true,zoom:1,alledges:false,maxc:60,tidy:true};
+const opt={blobs:true,unreach:true,fit:true,zoom:1,alledges:false,maxc:60,tidy:true,anim:true};
 const entry=()=>H.find(x=>x.id===S.cur);
 
 // ================================================================ オブジェクトの関係
@@ -1185,14 +1202,15 @@ function edgePath(e,M){const a=M.pos[e.f],b=M.pos[e.t];
   if(e.k==='p'){            // 子（下）から親（上）への線
     const cx=a.lx!=null?a.lx:a.x,cy=a.y+NH/2,px=b.lx!=null?b.lx:b.x,py=b.y+NH/2;
     if(a.lx==null)return `M${a.x} ${cy}C${a.x-14} ${cy} ${px+10} ${py} ${px} ${py}`;   // tag → commit
-    if(Math.abs(cx-px)<1)return `M${cx} ${cy}L${px} ${py}`;                          // 同じ列：縦線
+    // どの描き方も「子 → 直線 → 曲線 → 直線 → 親」の同じ命令の並びにそろえる（切り替えのとき形を変えながら移れるように）
+    const P=(y1,c1,c2,y2,x1,x2)=>`M${cx} ${cy}L${x1} ${y1}C${c1[0]} ${c1[1]} ${c2[0]} ${c2[1]} ${x2} ${y2}L${px} ${py}`;
+    if(Math.abs(cx-px)<1)return P(cy,[cx,cy],[px,py],py,cx,px);                       // 同じ列：縦線
     if(!opt.tidy){            // 以前の描き方：子のすぐ手前で曲がり、親の列を上っていく
-      const bend=Math.max(py,cy-RH);return `M${cx} ${cy}C${cx} ${bend+RH*0.1} ${px} ${bend+RH*0.4} ${px} ${bend}L${px} ${py}`;}
-    const first=(O[e.f].p||[])[0]===e.t;
-    if(first){                // 分岐（1つ目の親が別の列）：親のすぐ下で子の列に移り、子の列を下りる
-      const y2=Math.min(cy,py+RH);return `M${px} ${py}C${px} ${py+RH*0.55} ${cx} ${y2-RH*0.55} ${cx} ${y2}L${cx} ${cy}`;}
+      const bend=Math.max(py,cy-RH);return P(cy,[cx,bend+RH*0.1],[px,bend+RH*0.4],bend,cx,px);}
+    if((O[e.f].p||[])[0]===e.t){   // 分岐（1つ目の親が別の列）：親のすぐ下で子の列に移り、子の列を下りる
+      const y2=Math.min(cy,py+RH);return P(y2,[cx,y2-RH*0.55],[px,py+RH*0.55],py,cx,px);}
     // 合流（2つ目以降の親）：親の列を下りてきて、merge の commit の行で入る
-    const y1=Math.max(py,cy-RH);return `M${px} ${py}L${px} ${y1}C${px} ${y1+RH*0.55} ${cx} ${cy-RH*0.15} ${cx} ${cy}`;}
+    const y1=Math.max(py,cy-RH);return P(cy,[cx,cy-RH*0.15],[px,y1+RH*0.55],y1,cx,px);}
   const x1=a.x+a.w,y1=a.y+NH/2+(e.oy||0),x2=b.x,y2=b.y+NH/2+(e.iy||0),dx=Math.max(24,(x2-x1)*0.45);return `M${x1} ${y1}C${x1+dx} ${y1} ${x2-dx} ${y2} ${x2} ${y2}`;}
 function shortName(o,p){if(!p)return '';return o.t==='tree'?trunc(p,16):trunc(p.replace(/\/$/,'').split('/').pop(),15);}
 function nodeName(h,M){const o=O[h];
@@ -1202,6 +1220,7 @@ function nodeName(h,M){const o=O[h];
   if(names.length>1)return shortName(o,names[names.length-1])+' 他';
   return shortName(o,names[0]||GPATH[h]||'');}
 function render(e){
+  const prevSnap=snapshotDag($('dag').querySelector('svg.dag')),staged=!!prevSnap&&render.lastId!=null&&render.lastId!==e.id;render.lastId=e.id;
   const M=build(e),newset=new Set(e.diff.new);
   if(S.snap&&!M.pos[S.snap])S.snap=null;
   if(S.snap)S.selC=S.snap;
@@ -1209,8 +1228,8 @@ function render(e){
   if(S.selC&&!M.pos[S.selC])S.selC=null;
   let svg=`<svg class="dag" width="${M.W}" height="${M.H}" viewBox="0 0 ${M.W} ${M.H}" role="img" aria-label="オブジェクトと、その指し合う関係のグラフ">`;
   M.heads.forEach((t,k)=>{svg+=`<text class="chd" x="${M.XS[k]}" y="22">${esc(t)}</text>`;});
-  svg+=`<text class="chd" x="${M.LX0-8}" y="22"><title>列は表示のための並べ方です。コミットはどのブランチにも属しません</title>親子のつながり</text>`;
-  M.E.forEach((ed,i)=>{svg+=`<path class="ed${ed.k==='p'?' pa':''}" data-i="${i}" d="${edgePath(ed,M)}"/>`;});
+  svg+=`<text class="chd" x="${M.XS[0]-14}" y="22" text-anchor="end"><title>列は表示のための並べ方です。コミットはどのブランチにも属しません</title>親子のつながり</text>`;
+  M.E.forEach((ed,i)=>{svg+=`<path class="ed${ed.k==='p'?' pa':''}" data-i="${i}" data-k="${ed.f}|${ed.t}|${ed.k}" d="${edgePath(ed,M)}"/>`;});
   svg+='<defs><marker id="rarrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="mk" d="M0 0L10 5L0 10z"/></marker></defs>';
   Object.entries(M.labels).forEach(([h,ls])=>{const p=M.pos[h];if(!p)return;
     const items=fitLabels(ls),y=p.y+2,cy=y+10;let x=GLBW-6;
@@ -1289,6 +1308,66 @@ function render(e){
     S.pick=h;apply(null);showDetail(h);});
   render.leave=()=>{if(S.snap)leaveSnap();};
   apply(null);
+  animateDag(svgEl,M,prevSnap,staged);
+}
+
+// ================================================================ 遷移のアニメーション
+// 画面を作り直す前の図（ノード・線・札の位置）を覚えておき、作り直した後に差分だけを動かす。
+// 順番は Git が実際に書く順：tree・blob → commit（親への線が伸びてつながり、ノードが現れる）→ 参照（札が移る）
+const RM=window.matchMedia?matchMedia('(prefers-reduced-motion: reduce)'):{matches:false};
+const TR=/translate\(([-\d.]+),([-\d.]+)\)/;
+function snapshotDag(svgEl){
+  if(!svgEl)return null;const nodes=new Set(),edges=new Map(),labels=new Map(),rls=new Set(),lhtml=new Map();
+  svgEl.querySelectorAll('.nd').forEach(g=>nodes.add(g.dataset.h));
+  svgEl.querySelectorAll('.ed').forEach(p=>edges.set(p.dataset.k,p.getAttribute('d')));
+  svgEl.querySelectorAll('.lbl').forEach(g=>{const m=TR.exec(g.getAttribute('transform')||'');if(g.dataset.ref&&m){labels.set(g.dataset.ref,[+m[1],+m[2]]);lhtml.set(g.dataset.ref,g.outerHTML);}});
+  svgEl.querySelectorAll('.rl').forEach(p=>rls.add(p.getAttribute('d')));
+  return {nodes,edges,labels,rls,lhtml};}
+function animateDag(svgEl,M,prev,staged){
+  if(!prev||!opt.anim||RM.matches||!svgEl||!svgEl.animate)return;
+  const ease='cubic-bezier(.3,.7,.2,1)',D=420,GAP=80;
+  // 1) 同じ線の形が変わったときは、形を変えながら移る（「列を見やすく」の切り替えなど）
+  let n=0;svgEl.querySelectorAll('.ed').forEach(p=>{const o=prev.edges.get(p.dataset.k),d=p.getAttribute('d');
+    if(o&&o!==d&&n++<400)try{p.animate([{d:`path("${o}")`},{d:`path("${d}")`}],{duration:500,easing:ease});}catch(_){}});
+  if(!staged)return;
+  const newN=[...svgEl.querySelectorAll('.nd')].filter(g=>!prev.nodes.has(g.dataset.h));
+  const newE=[...svgEl.querySelectorAll('.ed')].filter(p=>!prev.edges.has(p.dataset.k));
+  if(newN.length>250||newE.length>500)return;           // 一度に増えすぎたときは動かさない
+  const fade=(el,at,dur=D)=>el.animate([{opacity:0,offset:0}],{duration:dur,delay:at,easing:ease,fill:'backwards'});
+  const pop=(g,at)=>{fade(g,at);const c=g.querySelector('.dot');
+    if(c)try{c.animate([{r:'0px',offset:0}],{duration:D,delay:at,easing:'cubic-bezier(.3,1.6,.5,1)',fill:'backwards'});}catch(_){}};
+  const done=new Set();
+  const draw=(p,at,fromEnd)=>{done.add(p);if(p.classList.contains('hid'))return;let L=0;try{L=p.getTotalLength();}catch(_){}
+    if(!L){fade(p,at);return;}
+    p.style.strokeDasharray=L+' '+L;
+    const a=p.animate([{strokeDashoffset:(fromEnd?-L:L)+'px'},{strokeDashoffset:'0px'}],{duration:D,delay:at,easing:ease,fill:'backwards'});
+    a.onfinish=a.oncancel=()=>{p.style.strokeDasharray='';};};
+  const typ=g=>O[g.dataset.h].t,kind=p=>p.dataset.k.slice(-1),from=p=>p.dataset.k.split('|')[0];
+  let t=0;
+  // 2) tree と blob（コミットより先に書かれる）
+  const tb=newN.filter(g=>typ(g)==='tree'||typ(g)==='blob'),te=newE.filter(p=>kind(p)==='t');
+  if(tb.length||te.length){tb.forEach(g=>pop(g,t));te.forEach(p=>draw(p,t,false));t+=D+GAP;}
+  // 3) commit と tag：古い順に。親への線を親の側から伸ばし、つながったところでノードが現れる
+  const cs=newN.filter(g=>typ(g)==='commit'||typ(g)==='tag').sort((a,b)=>M.pos[a.dataset.h].y-M.pos[b.dataset.h].y);
+  const step=cs.length>6?160:D+GAP;
+  cs.forEach((g,i)=>{const h=g.dataset.h,at=t+i*step,pe=newE.filter(p=>from(p)===h&&kind(p)==='p');
+    pe.forEach(p=>draw(p,at,true));const ap=at+(pe.length?D*0.75:0);pop(g,ap);
+    newE.filter(p=>from(p)===h&&kind(p)==='c').forEach(p=>draw(p,ap,false));});
+  if(cs.length)t+=(cs.length-1)*step+D*0.75+D*0.6;
+  newE.filter(p=>!done.has(p)).forEach(p=>draw(p,0,false));
+  newN.filter(g=>!tb.includes(g)&&!cs.includes(g)).forEach(g=>pop(g,0));
+  // 4) 参照：ブランチ・HEAD などの札が、元の位置から新しい位置へ移る（新しい札は現れる）
+  svgEl.querySelectorAll('.lbl').forEach(g=>{const r=g.dataset.ref,m=TR.exec(g.getAttribute('transform')||'');if(!r||!m)return;
+    const nx=+m[1],ny=+m[2],o=prev.labels.get(r);
+    if(o&&(o[0]!==nx||o[1]!==ny))g.animate([{transform:`translate(${o[0]}px,${o[1]}px)`},{transform:`translate(${nx}px,${ny}px)`}],{duration:D+160,delay:t,easing:ease,fill:'backwards'});
+    else if(!o)fade(g,t+D*0.4);});
+  svgEl.querySelectorAll('.rl').forEach(p=>{if(!prev.rls.has(p.getAttribute('d')))fade(p,t+D*0.5);});
+  // 消えた参照（ブランチの削除など）：元の位置に札の写しを置き、薄くして消す
+  const now=new Set([...svgEl.querySelectorAll('.lbl')].map(g=>g.dataset.ref));
+  prev.lhtml.forEach((html,r)=>{if(now.has(r))return;const w=document.createElementNS('http://www.w3.org/2000/svg','g');w.innerHTML=html;
+    const g=w.firstElementChild;if(!g)return;g.classList.add('ghost');g.style.pointerEvents='none';svgEl.appendChild(g);
+    const a=g.animate([{opacity:1},{opacity:0,transform:(g.getAttribute('transform')||'').replace(/translate\(([-\d.]+),([-\d.]+)\)/,(_,x,y)=>`translate(${x}px,${+y-8}px)`)}],{duration:D+200,delay:t,easing:ease,fill:'forwards'});
+    a.onfinish=a.oncancel=()=>g.remove();});
 }
 
 // ================================================================ 要約（この変化で何が変わったか）
@@ -1355,10 +1434,16 @@ let rzT=null;const rerenderSoon=()=>{clearTimeout(rzT);rzT=setTimeout(rerender,1
 $('tl').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;$('follow').checked=false;select(+b.dataset.id);});
 
 // ================================================================ 操作部品（表示の切り替え・サイズ・拡大率・テーマ）
+$('anim').addEventListener('change',ev=>{opt.anim=ev.target.checked;saveLayout();});
+// 設定メニュー（ハンバーガー）
+const menuOpen=v=>{$('menu').hidden=!v;$('menubtn').setAttribute('aria-expanded',v?'true':'false');};
+$('menubtn').addEventListener('click',ev=>{ev.stopPropagation();menuOpen($('menu').hidden);});
+document.addEventListener('click',ev=>{if(!$('menu').hidden&&!ev.target.closest('.menuw'))menuOpen(false);});
+document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&!$('menu').hidden){menuOpen(false);$('menubtn').focus();ev.stopImmediatePropagation();}},true);
 ['blobs','unreach','alledges','tidy'].forEach(k=>$(k).addEventListener('change',ev=>{opt[k]=ev.target.checked;rerender();saveLayout();}));
 $('follow').addEventListener('change',ev=>{if(ev.target.checked&&H.length)select(H[H.length-1].id);});
 const root=document.documentElement,LS='gitviz-layout-v2';
-const saveLayout=()=>store.set(LS,JSON.stringify({aw:root.style.getPropertyValue('--gv-aw'),sh:root.style.getPropertyValue('--gv-sh'),dh:root.style.getPropertyValue('--gv-dh'),fit:opt.fit,zoom:opt.zoom,alledges:opt.alledges,tidy:opt.tidy,maxc:opt.maxc}));
+const saveLayout=()=>store.set(LS,JSON.stringify({aw:root.style.getPropertyValue('--gv-aw'),sh:root.style.getPropertyValue('--gv-sh'),dh:root.style.getPropertyValue('--gv-dh'),fit:opt.fit,zoom:opt.zoom,alledges:opt.alledges,tidy:opt.tidy,anim:opt.anim,maxc:opt.maxc}));
 function splitter(id,prop,axis,current,min,max,after){
   const el=$(id);let start=0,base=0;
   const set=v=>{root.style.setProperty(prop,Math.round(Math.max(min(),Math.min(max(),v)))+'px');if(after)after();};
@@ -1377,7 +1462,7 @@ $('fit').addEventListener('change',ev=>{opt.fit=ev.target.checked;rerender();sav
 $('maxc').addEventListener('change',ev=>{opt.maxc=Math.max(5,Math.min(2000,+ev.target.value||60));ev.target.value=opt.maxc;rerender();saveLayout();});
 $('dag').addEventListener('wheel',ev=>{if(!(ev.ctrlKey||ev.metaKey))return;ev.preventDefault();setZoom(+$('zoom').value/100+(ev.deltaY<0?0.05:-0.05));},{passive:false});
 $('resetsz').addEventListener('click',()=>{['--gv-aw','--gv-sh','--gv-dh'].forEach(k=>root.style.removeProperty(k));opt.fit=true;opt.zoom=1;$('fit').checked=true;store.del(LS);rerender();});
-try{const s=JSON.parse(store.get(LS)||'null');if(s){['aw','sh','dh'].forEach(k=>{if(s[k])root.style.setProperty('--gv-'+k,s[k]);});opt.fit=s.fit!==false;opt.zoom=s.zoom||1;opt.alledges=!!s.alledges;$('alledges').checked=opt.alledges;opt.tidy=s.tidy!==false;$('tidy').checked=opt.tidy;if(s.maxc){opt.maxc=s.maxc;$('maxc').value=s.maxc;}$('fit').checked=opt.fit;$('zoom').value=Math.round(opt.zoom*100);}}catch(_){}
+try{const s=JSON.parse(store.get(LS)||'null');if(s){['aw','sh','dh'].forEach(k=>{if(s[k])root.style.setProperty('--gv-'+k,s[k]);});opt.fit=s.fit!==false;opt.zoom=s.zoom||1;opt.alledges=!!s.alledges;$('alledges').checked=opt.alledges;opt.tidy=s.tidy!==false;$('tidy').checked=opt.tidy;opt.anim=s.anim!==false;$('anim').checked=opt.anim;if(s.maxc){opt.maxc=s.maxc;$('maxc').value=s.maxc;}$('fit').checked=opt.fit;$('zoom').value=Math.round(opt.zoom*100);}}catch(_){}
 function setTheme(v){if(v)root.setAttribute('data-theme',v);else root.removeAttribute('data-theme');$('theme').value=v||'';store.set('gitviz-theme',v||'');}
 $('theme').addEventListener('change',ev=>setTheme(ev.target.value));
 {const t=store.get('gitviz-theme');if(t)setTheme(t);}
