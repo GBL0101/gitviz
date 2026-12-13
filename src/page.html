@@ -31,6 +31,7 @@ header h1{font-size:18px;margin:0;font-weight:900}
 .lesson h2{font-size:18px;margin:0;flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lesson .nav{display:flex;gap:6px}
 .lesson .body{font-size:14px;line-height:1.75;margin-top:8px;height:var(--gv-lh,210px);min-height:60px;overflow:auto;resize:vertical;padding-right:6px}.lesson .body p{margin:0 0 8px}.lesson .body ul{margin:4px 0 8px;padding-left:1.3em}
 .lesson .body .ent{border-left:4px solid var(--ac);background:var(--pan);padding:6px 10px;border-radius:0 6px 6px 0;margin:6px 0 8px}
+.lesson .proc{font-size:15px;line-height:1.8;border-left:4px solid var(--ink);padding:4px 0 4px 12px;margin:2px 0 10px}.lesson .proc b{display:inline-block;font-size:12px;background:var(--ink);color:var(--bg);border-radius:4px;padding:1px 7px;margin-right:8px;vertical-align:2px}
 .lesson pre{background:var(--pan);border-radius:6px;padding:8px 10px;font:12.5px/1.55 var(--mono);overflow:auto;max-height:220px;margin:6px 0 8px;white-space:pre-wrap;overflow-wrap:anywhere}
 .tl .lt{display:block;font-weight:700;color:var(--ink)}
 .fh{display:flex;align-items:center;margin:0;min-height:26px}
@@ -39,6 +40,7 @@ header h1{font-size:18px;margin:0;font-weight:900}
 .fold[aria-expanded=false]::before{transform:rotate(-90deg)}.fold small{font-weight:400}
 .folded{display:none!important}
 .note .fh{margin:-4px 0 2px}
+.sum .raw{margin:0 0 2px;font-size:11.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sum .raw code{font-size:11px}
 .btn{background:var(--bg);border:1.5px solid var(--ln);border-radius:6px;font-size:12.5px;padding:3px 10px;cursor:pointer;min-height:32px}.btn:hover{border-color:var(--ink)}
 .note{background:var(--pan);border-bottom:1.5px solid var(--ln);padding:10px 16px;font-size:13.5px}
 /* ---- レイアウトとサイズ調整 ---- */
@@ -540,6 +542,53 @@ function animateDag(svgEl,M,prev,staged){
 }
 
 // ================================================================ 要約（この変化で何が変わったか）
+// ================================================================ 見出しの日本語化
+// reflog の記録（.git/logs/ に書かれる英語の1行）を、何をした操作かが分かる日本語にする。元の記録は要約欄に残す
+const HEX40=/^[0-9a-f]{40}$/,sh=x=>HEX40.test(x)||/^[0-9a-f]{7,39}$/.test(x)?'コミット '+x.slice(0,7)+' ':x,rn=x=>x.replace(/^remotes\//,'');
+const JA_RULES=[
+  [/^clone: from (.+)$/,m=>`${m[1]} から clone（全オブジェクトを受け取り、main を作成）`],
+  [/^commit \(initial\): (.*)$/,m=>`最初のコミット「${m[1]}」`],
+  [/^commit \(amend\): (.*)$/,m=>`コミットを作り直し（--amend）「${m[1]}」`],
+  [/^commit \(merge\): (.*)$/,m=>`マージのコミットを作成「${m[1]}」（コンフリクトを解決して commit）`],
+  [/^commit: (.*)$/,m=>`コミット「${m[1]}」`],
+  [/^checkout: moving from (\S+) to (\S+)$/,m=>HEX40.test(m[2])?(HEX40.test(m[1])?`HEAD を${sh(m[1])}から${sh(m[2])}に移した（detached HEAD のまま）`:`HEAD を${sh(m[2])}に直接向けた（detached HEAD）`)
+     :HEX40.test(m[1])?`HEAD を${sh(m[1])}から ${m[2]} に戻した`:`HEAD が指すブランチを ${m[1]} から ${m[2]} に切り替え`],
+  [/^branch: Created from HEAD$/,()=>'今のコミットを指すブランチを作成'],
+  [/^branch: Created from (.+)$/,m=>`${sh(m[1]).trim()} を指すブランチを作成`],
+  [/^Branch: renamed (\S+) to (\S+)$/,m=>`ブランチ名を ${m[1].replace(/^refs\/heads\//,'')} から ${m[2].replace(/^refs\/heads\//,'')} に変更`],
+  [/^merge (\S+): Fast-forward$/,m=>`${rn(m[1])} を早送りでマージ（ブランチが指すコミットを変えるだけ）`],
+  [/^merge (\S+): Merge made by .*$/,m=>`${rn(m[1])} をマージ（親を2つ持つコミットを作成）`],
+  [/^pull(?: [^:]+)?: Fast-forward$/,()=>'pull（fetch してから早送りでマージ）'],
+  [/^pull(?: [^:]+)?: Merge made by .*$/,()=>'pull（fetch してから、親を2つ持つマージのコミットを作成）'],
+  [/^pull(?: [^:]+)?: (.+)$/,m=>`pull（fetch してから取り込み）：${m[1]}`],
+  [/^(remotes\/\S+): update by push$/,m=>`push の後、${rn(m[1])} を相手の新しい位置に更新`],
+  [/^(remotes\/\S+): (?:fetch|pull)(?: [^:]+)?: fast-forward$/,m=>`fetch で ${rn(m[1])} を更新（早送り）`],
+  [/^(remotes\/\S+): (?:fetch|pull)(?: [^:]+)?: forced-update$/,m=>`fetch で ${rn(m[1])} を更新（強制。相手の履歴が書き換わっていた）`],
+  [/^(remotes\/\S+): (?:fetch|pull)(?: [^:]+)?: storing head$/,m=>`fetch で ${rn(m[1])} を作成`],
+  [/^cherry-pick: (.*)$/,m=>`cherry-pick「${m[1]}」（変更だけを今のブランチの先に作り直す）`],
+  [/^revert: Revert "(.*)"$/,m=>`revert：「${m[1]}」を打ち消すコミットを追加`],
+  [/^revert: (.*)$/,m=>`revert：「${m[1]}」（打ち消すコミットを追加）`],
+  [/^reset: moving to HEAD(（.*）)?$/,()=>'reset（ブランチが指すコミットは今のまま、インデックスなどを戻す。git stash も内部でこれを行う）'],
+  [/^reset: moving to (\S+?)(（.*）)?$/,m=>`reset で、ブランチが指すコミットを ${sh(m[1]).trim()} に戻す${m[2]||''}`],
+  [/^stash: (.*)$/,m=>`stash で作業中の変更を退避（${m[1]}）`],
+  [/^rebase(?: -i)? \(start\): checkout (\S+)$/,m=>`rebase を開始（${sh(m[1])} の上で作り直す）`],
+  [/^rebase(?: -i)? \(finish\): returning to refs\/heads\/(\S+)$/,m=>`rebase の完了（${m[1]} に戻る）`],
+  [/^rebase(?: -i)? \((\w+)\): (.*)$/,m=>`rebase の途中（${m[1]}）：${m[2]}`],
+];
+// 2つの記録で1つの操作になるもの（switch -c、stash など）は、まとめて1つの文にする
+const JA_COMBOS=[
+  [segs=>{const c=segs.findIndex(x=>/^checkout: moving from \S+ to (?![0-9a-f]{40}$)\S+$/.test(x)),b=segs.findIndex(x=>/^branch: Created from /.test(x));return c>=0&&b>=0?[c,b]:null;},
+   (segs,[c,b])=>{const to=segs[c].match(/ to (\S+)$/)[1],fr=segs[b].replace(/^branch: Created from /,'');return `${fr==='HEAD'?'今のコミット':sh(fr).trim()+' '}を指すブランチ ${to} を作り、HEAD をそこに切り替え（git switch -c）`;}],
+  [segs=>{const t=segs.findIndex(x=>/^stash: /.test(x)),r=segs.findIndex(x=>/^reset: moving to HEAD/.test(x));return t>=0&&r>=0?[t,r]:null;},
+   (segs,[t])=>`stash で作業中の変更を退避（${segs[t].replace(/^stash: /,'')}）。内部で reset して、インデックスとワークツリーを HEAD に戻した`],
+  [segs=>{const m=segs.indexOf('MERGE_HEAD を作成');return m>=0?[m,segs.indexOf('ORIG_HEAD を書き換え')].filter(i=>i>=0):null;},
+   ()=>'merge がコンフリクトで途中で止まった（MERGE_HEAD を作成、ORIG_HEAD を書き換え）'],
+  [segs=>{const m=segs.indexOf('refs/bisect/bad を書き換え');return m>=0?[m]:null;},()=>'bisect で「悪い」と判定（refs/bisect/bad を書き換え）'],
+];
+function jaLabel(label){
+  let segs=String(label).split(' / ');
+  for(const [find,make] of JA_COMBOS){const ix=find(segs);if(ix){const text=make(segs,ix),first=Math.min(...ix);segs=segs.map((x,i)=>i===first?{done:text}:ix.includes(i)?null:x).filter(x=>x!==null);}}
+  return segs.map(seg=>{if(seg&&seg.done)return seg.done;for(const [re,f] of JA_RULES){const m=seg.match(re);if(m)return f(m);}return seg;}).join(' / ');}
 function renderSum(e){
   const d=e.diff,ord={commit:0,tree:1,blob:2,tag:3},head=headCommit(e.refs);
   const commits=e.shown.filter(h=>O[h]&&O[h].t==='commit');
@@ -553,7 +602,7 @@ function renderSum(e){
   const il=d.index.map(x=>`<li>index <code>${esc(x.path)}</code>：${x.old?s7(x.old):'（なし）'} → <b>${x.new?s7(x.new):'（削除）'}</b></li>`).join('');
   const sl=(e.status||[]).slice(0,12).map(s=>`<li>worktree <code>${esc(s)}</code></li>`).join('');
   const lg=(e.logs||[]).map(l=>`<li class="none">logs/${esc(l.ref)}：${esc(l.msg)}</li>`).join('');
-  $('sum').innerHTML=`<h2 title="${esc(e.label)}">#${e.id} ${esc(e.label)}</h2>
+  $('sum').innerHTML=`<h2 title="${esc(jaLabel(e.label))}">#${e.id} ${esc(jaLabel(e.label))}</h2>${jaLabel(e.label)!==e.label?`<p class="raw">reflog の記録：<code>${esc(e.label)}</code></p>`:''}
 <div class="meta">${esc(e.time)} ・ オブジェクト ${e.total}個（commit ${e.commits}）${e.past?' ・ <b>reflog から再構成した過去の状態</b>（インデックスとワークツリーは記録がないため表示しません）':` ・ 個別ファイル ${e.loose}個 ・ pack ${e.packs.length}個`}${e.truncated?' ・ <b>サーバー側で一部だけ送信中（--max-commits）</b>':''}${e.rebase?' ・ <b>rebase の途中</b>':''}</div>
 <div class="cols"><div><h3>増えたオブジェクト</h3><ul>${nl}${gl}</ul></div><div><h3>書き換わった参照（ファイル）</h3><ul>${rl}</ul></div><div><h3>インデックス・ワークツリー・reflog</h3><ul>${il}${sl}${lg}${!il&&!sl&&!lg?(e.past?'<li class="none">（過去の再構成のため記録なし）</li>':'<li class="none">変化なし（ワークツリーもきれい）</li>'):''}</ul></div></div>`;
 }
@@ -596,7 +645,7 @@ function renderTL(){
     if(d.gone.length)c+=`<span class="chip">−${d.gone.length}</span>`;
     if(e.past)c+='<span class="chip" title="reflog から再構成">過去</span>';
     const ls=LESSON(e.id),lt=ls?`<span class="lt">${ls.no!=null?ls.no+'. ':''}${esc(ls.title)}</span>`:'';
-    return `<li><button type="button" data-id="${e.id}" class="${e.id===S.cur?'sel':''}"><span class="tm">#${e.id} ${esc(e.time)}</span>${lt}<span class="lb">${esc(e.label)}</span>${c}</button></li>`;}).join('');}
+    return `<li><button type="button" data-id="${e.id}" class="${e.id===S.cur?'sel':''}"><span class="tm">#${e.id} ${esc(e.time)}</span>${lt}<span class="lb" title="${esc(e.label)}">${esc(jaLabel(e.label))}</span>${c}</button></li>`;}).join('');}
 // ================================================================ 説明つき再生（埋め込みデータに lessons があるとき）
 const LESSON=id=>SAMPLE&&SAMPLE.lessons?SAMPLE.lessons[id]:null;
 const LESSON_IDS=()=>H.map(x=>x.id).filter(id=>LESSON(id));
@@ -612,7 +661,7 @@ function renderLesson(e){const el=$('lesson'),ls=LESSON(e.id);if(!el)return;
   if(!ls){el.hidden=!(SAMPLE&&SAMPLE.lessons);if(!el.hidden)el.innerHTML=`<div class="lh"><h2 style="color:var(--mut);font-size:15px">（この変化には説明がありません。前後のステップの途中の状態です）</h2><div class="nav"><button type="button" class="btn" data-go="-1">← 前へ</button><button type="button" class="btn" data-go="1">次へ →</button></div></div>`;return;}
   const ids=LESSON_IDS(),i=ids.indexOf(e.id);el.hidden=false;
   el.innerHTML=`<div class="lh"><span class="no">${ls.no!=null?ls.no:''}/${ids.length-1}</span><h2>${esc(ls.title)}</h2><div class="nav"><button type="button" class="btn" data-go="-1" ${i<=0?'disabled':''}>← 前へ</button><button type="button" class="btn" data-go="1" ${i>=ids.length-1?'disabled':''}>次へ →</button></div></div>
-<div class="body">${ls.cmd?`<pre>${esc(ls.cmd)}</pre>`:''}${ls.html||''}</div>`;}
+<div class="body">${ls.proc?`<p class="proc"><b>処理</b>${ls.proc}</p>`:''}${ls.cmd?`<pre>${esc(ls.cmd)}</pre>`:''}${ls.html||''}</div>`;}
 document.addEventListener('click',ev=>{const b=ev.target.closest('#lesson [data-go]');if(b)stepLesson(+b.dataset.go);});
 document.addEventListener('keydown',ev=>{if(!(SAMPLE&&SAMPLE.lessons)||ev.altKey||ev.ctrlKey||ev.metaKey)return;if(/INPUT|SELECT|TEXTAREA/.test((ev.target.tagName||'')))return;
   if(ev.key==='ArrowRight'){ev.preventDefault();stepLesson(1);}else if(ev.key==='ArrowLeft'){ev.preventDefault();stepLesson(-1);}});

@@ -558,15 +558,27 @@ class Repo:
 
 # ---------------------------------------------------------------- 見出しの付け方
 def summarize_rebase(logs):
-    """rebase の一連の reflog を1行にまとめる"""
+    """rebase の一連の reflog を1行にまとめる（rebase -i の fixup・squash・reword も扱う）"""
     head = [l['msg'] for l in logs if l['ref'] == 'HEAD' and l['msg']]
     if not any(m.startswith('rebase') for m in head):
         return None
-    picks = [m.split(': ', 1)[1] for m in head if m.startswith('rebase (pick)') and ': ' in m]
+    def body(m): return m.split(': ', 1)[1] if ': ' in m else ''
+    picks = [body(m) for m in head if m.startswith(('rebase (pick)', 'rebase -i (pick)'))]
+    merged = [m for m in head if m.startswith(('rebase (fixup)', 'rebase (squash)', 'rebase -i (fixup)', 'rebase -i (squash)'))]
+    reworded = [body(m) for m in head if m.startswith(('rebase (reword)', 'rebase -i (reword)'))]
     onto = next((l['msg'].split('onto ')[-1][:7] for l in logs if 'rebase (finish)' in l['msg'] and 'onto ' in l['msg']), '') or \
-        next((l['new'][:7] for l in logs if l['ref'] == 'HEAD' and l['msg'].startswith('rebase (start)')), '')
-    s = 'rebase：' + ('、'.join(f'「{p}」' for p in picks) or 'コミット') + f' を {onto or "新しい土台"} の上に作り直し'
-    return s if any('rebase (finish)' in m for m in head) else s + '（途中）'
+        next((l['new'][:7] for l in logs if l['ref'] == 'HEAD' and l['msg'].startswith(('rebase (start)', 'rebase -i (start)'))), '')
+    base = onto or '新しい土台'
+    if merged:
+        final = next((body(m) for m in reversed(merged) if body(m) and not body(m).startswith('#')), '')
+        s = f'rebase -i：コミットをまとめて {base} の上に作り直し（fixup・squash {len(merged)}回' + (f'、結果は「{final}」' if final else '') + '）'
+        if picks:
+            s += '。ほかに ' + '、'.join(f'「{p}」' for p in picks) + ' を作り直し'
+    else:
+        s = 'rebase：' + ('、'.join(f'「{p}」' for p in picks + reworded) or 'コミット') + f' を {base} の上に作り直し'
+        if reworded:
+            s += '（メッセージの書き直しを含む）'
+    return s if any('rebase (finish)' in m or 'rebase -i (finish)' in m for m in head) else s + '（途中）'
 
 
 def label(snap, prev, diff):
@@ -590,7 +602,7 @@ def label(snap, prev, diff):
                 m = l['ref'].replace('refs/', '') + ': ' + m
         if not out or out[-1] != m:
             out.append(m)
-    out = [m + '（git stash などが内部で行う操作）' if m == 'reset: moving to HEAD' else m for m in out]
+    # 見出しは reflog の記録そのままにする（日本語の説明は画面側の jaLabel で付ける）
     if out:
         return ' / '.join(dict.fromkeys(out))
     if prev is None:
