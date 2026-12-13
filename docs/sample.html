@@ -65,7 +65,10 @@ main{padding:14px 18px 40px}
 .dag .ed{fill:none;stroke:var(--mut);stroke-width:1.2;opacity:.16}
 .dag .ed.on{opacity:.95;stroke:var(--ink);stroke-width:1.5}
 .dag .ed.in{opacity:1;stroke:var(--ac);stroke-width:2.6}.dag .ed.out{opacity:1;stroke:var(--ink);stroke-width:2.2}
-.dag .ed.pa{stroke-dasharray:5 3}
+.dag .ed.pa{stroke-dasharray:none;stroke:var(--ink);stroke-width:1.8;opacity:.55}.dag .ed.pa.on{opacity:1;stroke-width:2.2}
+.dag .nd .dot{fill:var(--ink);stroke:var(--bg);stroke-width:2}.dag .nd .tick{stroke:var(--ln);stroke-width:1.2}
+.dag .nd.n-new .dot{fill:var(--ac)}.dag .nd.n-ur .dot,.dag .nd.n-rl .dot{fill:var(--bg);stroke:var(--mut);stroke-dasharray:2 2;stroke-width:1.6}
+.dag .nd.n-sel .dot{stroke:var(--ac);stroke-width:3}.dag.snapmode .nd.in-snap .dot{fill:var(--ink)}
 .dag .ed.hid{opacity:0}
 .dag .nd{cursor:pointer}.dag .nd rect{fill:var(--pan);stroke:var(--ln);stroke-width:1.2}
 .dag .nd text{font-size:12px;fill:var(--ink)}.dag .nd .h{font-family:var(--mono);font-weight:700}
@@ -231,6 +234,9 @@ function describeRef(n,e){
   return s+'。 '+refMeaning(n,e)+' クリックで実体を表示。';}
 // ================================================================ 全履歴で共通の配置（一度置いたノードは動かさない。上が古く、下に追加）
 const GP={},ROWS={},GPATH={},GDEPTH={},LAID=new Set();let GMAXD=0,GLBW=100;
+// レーン（コミットを描く縦の列）：ブランチごとに1本。一度決めたら変えない
+const LANE={},LANE_OF={},LANE_TIP=[],HASCHILD=new Set();let NLANES=0;
+const refKey=n=>n.startsWith('refs/heads/')?n.slice(11):n.startsWith('refs/remotes/')?n.split('/').slice(3).join('/'):null;
 function layoutEntry(e){
   if(LAID.has(e.id))return;LAID.add(e.id);
   const shown=e.shown.filter(h=>O[h]),commits=shown.filter(h=>O[h].t==='commit'),old=topo(commits).reverse();
@@ -246,9 +252,26 @@ function layoutEntry(e){
   old.forEach(c=>{shown.filter(t=>O[t].t==='tag'&&O[t].o===c).forEach(place);place(c);visit(O[c].tree);});
   const ord={commit:0,tag:1,tree:2,blob:3};
   shown.filter(h=>!(h in GP)).sort((a,b)=>ord[O[a].t]-ord[O[b].t]).forEach(place);
+  // ブランチの先端から最初の親を辿り、まだレーンのないコミットをそのブランチのものとする
+  const owner={},head=e.refs.HEAD||'',hb=head.startsWith('ref: ')?head.slice(5):null;
+  const names=Object.keys(e.refs).filter(n=>refKey(n)&&!String(e.refs[n]).startsWith('ref:')).sort((a,b)=>(b===hb)-(a===hb)||(a.startsWith('refs/heads/')?0:1)-(b.startsWith('refs/heads/')?0:1));
+  names.forEach(n=>{const k=refKey(n);let c=e.refs[n],g=0;
+    while(c&&O[c]&&O[c].t==='commit'&&!(c in LANE)&&!(c in owner)&&g++<100000){owner[c]=k;c=(O[c].p||[])[0];}});
+  const isStash=c=>/^(WIP on|index on|On) /.test(O[c].s||'');
+  const live=new Set(names.map(refKey));Object.keys(LANE_OF).forEach(k=>{if(!live.has(k))delete LANE_OF[k];});   // 消えたブランチのレーンは手放す
+  const reachNow=new Set(e.reach);
+  const branchLanes=()=>new Set(Object.values(LANE_OF));
+  const dead=t=>!t||!reachNow.has(t)||HASCHILD.has(t);       // 先端が辿れない（捨てられた）か、すでに合流済み
+  const newLane=()=>{const used=branchLanes();for(let L=0;L<NLANES;L++)if(!used.has(L)&&dead(LANE_TIP[L]))return L;return NLANES++;};
+  old.forEach(c=>{if(c in LANE)return;let L;const k=owner[c];
+    if(k&&!isStash(c)){if(k in LANE_OF)L=LANE_OF[k];else{L=newLane();LANE_OF[k]=L;}}
+    else{const p=(O[c].p||[])[0];
+      if(!isStash(c)&&p in LANE&&LANE_TIP[LANE[p]]===p&&!branchLanes().has(LANE[p]))L=LANE[p];else L=newLane();}
+    LANE[c]=L;LANE_TIP[L]=c;(O[c].p||[]).forEach(q=>HASCHILD.add(q));});
   Object.values(labels(e.refs)).forEach(ls=>{GLBW=Math.min(LBW_MAX,Math.max(GLBW,rowWidth(fitLabels(ls))+8));});
 }
-const CW=i=>i===0?210:150,GAP=30,ARC=50,RH=30,NH=24,TOP=40;
+const CW=i=>i===0?210:150,GAP=30,RH=30,NH=24,TOP=40;
+const laneW=()=>NLANES>10?10:18,laneArea=()=>Math.max(1,NLANES)*laneW()+22;
 function build(e){
   H.forEach(layoutEntry);
   const reach=new Set(e.reach),relog=new Set(e.reflog),idxv=new Set(Object.values(e.index||{}));
@@ -264,9 +287,9 @@ function build(e){
   if(!opt.blobs)all=all.filter(h=>O[h].t!=='blob');
   const NC=1+(GMAXD+1)+(opt.blobs?1:0);
   const colIdx=k=>k==='c'?0:k==='b'?NC-1:1+Math.min(GMAXD,+k.slice(1));
-  const XS=[GLBW+ARC];for(let i=1;i<NC;i++)XS[i]=XS[i-1]+CW(i-1)+GAP;
+  const LX0=GLBW+16,XS=[GLBW+laneArea()+10];for(let i=1;i<NC;i++)XS[i]=XS[i-1]+CW(i-1)+GAP;
   const W=XS[NC-1]+CW(NC-1)+10;
-  const pos={};all.forEach(h=>{const g=GP[h],k=colIdx(g.k);pos[h]={x:XS[k],y:TOP+g.r*RH,w:CW(k)};});
+  const pos={};all.forEach(h=>{const g=GP[h],k=colIdx(g.k);pos[h]={x:XS[k],y:TOP+g.r*RH,w:CW(k)};if(h in LANE)pos[h].lx=LX0+LANE[h]*laneW();});
   const maxR=Math.max(0,...Object.entries(ROWS).filter(([k])=>k!=='b'||opt.blobs).map(([,n])=>n));
   const E=[];
   all.forEach(h=>{const o=O[h];
@@ -278,15 +301,16 @@ function build(e){
   const spread=(list,key,side)=>{list.sort((a,b)=>pos[E[a][key]].y-pos[E[b][key]].y);const n=list.length,gap=Math.min(4,(NH-6)/Math.max(1,n-1));
     list.forEach((i,j)=>{E[i][side]=(j-(n-1)/2)*gap;});};
   Object.values(outs).forEach(l=>spread(l,'t','oy'));Object.values(ins).forEach(l=>spread(l,'f','iy'));
-  // コミットの親子の弧：範囲が重なる弧は外側の段に
-  const arcs=E.map((x,i)=>i).filter(i=>E[i].k==='p').map(i=>({i,a:Math.min(pos[E[i].f].y,pos[E[i].t].y),b:Math.max(pos[E[i].f].y,pos[E[i].t].y)})).sort((u,v)=>(u.b-u.a)-(v.b-v.a));
-  const levels=[];arcs.forEach(r=>{let L=0;while((levels[L]||[]).some(q=>q.a<r.b&&r.a<q.b))L++;(levels[L]=levels[L]||[]).push(r);E[r.i].lv=L;});
   const heads=['commit（上が古い・下が新しい）','ルートの tree（/）'];for(let d=1;d<=GMAXD;d++)heads.push(`${d}階層目の tree`);if(opt.blobs)heads.push('blob（ファイルの中身）');
-  return {all,reach,relog,idxv,pos,E,W,H:TOP+maxR*RH+10,XS,heads,commits:all.filter(h=>O[h].t==='commit'),labels:labels(e.refs),cut};}
+  return {all,reach,relog,idxv,pos,E,W,H:TOP+maxR*RH+10,XS,LX0,heads,commits:all.filter(h=>O[h].t==='commit'),labels:labels(e.refs),cut};}
 
 // ================================================================ グラフの描画
 function edgePath(e,M){const a=M.pos[e.f],b=M.pos[e.t];
-  if(e.k==='p'){const x=a.x,y1=a.y+NH/2,y2=b.y+NH/2,k=12+Math.min(ARC-14,(e.lv||0)*7);return `M${x} ${y1}C${x-k} ${y1} ${x-k} ${y2} ${x} ${y2}`;}
+  if(e.k==='p'){            // 子（下）から親（上）へ：同じレーンなら縦線、違えば子のすぐ上で曲がる（分岐・合流）
+    const cx=a.lx!=null?a.lx:a.x,cy=a.y+NH/2,px=b.lx!=null?b.lx:b.x,py=b.y+NH/2;
+    if(a.lx==null)return `M${a.x} ${cy}C${a.x-14} ${cy} ${px+10} ${py} ${px} ${py}`;   // tag → commit
+    if(Math.abs(cx-px)<1)return `M${cx} ${cy}L${px} ${py}`;
+    const bend=Math.max(py,cy-RH);return `M${cx} ${cy}C${cx} ${bend+RH*0.1} ${px} ${bend+RH*0.4} ${px} ${bend}L${px} ${py}`;}
   const x1=a.x+a.w,y1=a.y+NH/2+(e.oy||0),x2=b.x,y2=b.y+NH/2+(e.iy||0),dx=Math.max(24,(x2-x1)*0.45);return `M${x1} ${y1}C${x1+dx} ${y1} ${x2-dx} ${y2} ${x2} ${y2}`;}
 function shortName(o,p){if(!p)return '';return o.t==='tree'?trunc(p,16):trunc(p.replace(/\/$/,'').split('/').pop(),15);}
 function nodeName(h,M){const o=O[h];
@@ -303,11 +327,12 @@ function render(e){
   if(S.selC&&!M.pos[S.selC])S.selC=null;
   let svg=`<svg class="dag" width="${M.W}" height="${M.H}" viewBox="0 0 ${M.W} ${M.H}" role="img" aria-label="オブジェクトと、その指し合う関係のグラフ">`;
   M.heads.forEach((t,k)=>{svg+=`<text class="chd" x="${M.XS[k]}" y="22">${esc(t)}</text>`;});
+  svg+=`<text class="chd" x="${M.LX0-8}" y="22">ブランチ</text>`;
   M.E.forEach((ed,i)=>{svg+=`<path class="ed${ed.k==='p'?' pa':''}" data-i="${i}" d="${edgePath(ed,M)}"/>`;});
   svg+='<defs><marker id="rarrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="mk" d="M0 0L10 5L0 10z"/></marker></defs>';
   Object.entries(M.labels).forEach(([h,ls])=>{const p=M.pos[h];if(!p)return;
     const items=fitLabels(ls),y=p.y+2,cy=y+10;let x=GLBW-6;
-    svg+=`<path class="rl" data-row="${h}" d="M${x} ${cy}L${M.XS[0]-4} ${cy}" marker-end="url(#rarrow)"/>`;
+    svg+=`<path class="rl" data-row="${h}" d="M${x} ${cy}L${(p.lx!=null?p.lx-7:M.XS[0]-4)} ${cy}" marker-end="url(#rarrow)"/>`;
     for(let i=items.length-1;i>=0;i--){const l=items[i],w=pillW(l.t);x-=w;
       const tip=l.more?l.more.map(z=>z.t).join('\n'):(l.ref||'');
       svg+=`<g class="lbl ${l.c}" data-ref="${esc(l.ref||'')}" data-row="${h}" transform="translate(${x},${y})"><title>${esc(tip)}</title><rect width="${w}" height="20" rx="10"/><text x="${w/2}" y="14" text-anchor="middle">${esc(l.t)}</text></g>`;
@@ -316,7 +341,8 @@ function render(e){
   M.all.forEach(h=>{const p=M.pos[h];let cl='nd';
     if(newset.has(h))cl+=' n-new';
     if(!M.reach.has(h))cl+=M.idxv.has(h)?' n-ix':M.relog.has(h)?' n-rl':' n-ur';
-    svg+=`<g class="${cl}" data-h="${h}" transform="translate(${p.x},${p.y})"><rect width="${p.w}" height="${NH}" rx="4"/><text class="h" x="8" y="16">${s7(h)}</text><text class="nm" x="68" y="16">${esc(nodeName(h,M))}</text></g>`;});
+    const dot=p.lx!=null?`<line class="tick" x1="${p.lx-p.x+5}" y1="${NH/2}" x2="0" y2="${NH/2}"/><circle class="dot" cx="${p.lx-p.x}" cy="${NH/2}" r="5"/>`:'';
+    svg+=`<g class="${cl}" data-h="${h}" transform="translate(${p.x},${p.y})">${dot}<rect width="${p.w}" height="${NH}" rx="4"/><text class="h" x="8" y="16">${s7(h)}</text><text class="nm" x="68" y="16">${esc(nodeName(h,M))}</text></g>`;});
   svg+='</svg>';
   const old=$('dag').querySelector('.dagwrap'),sc=old?[old.scrollLeft,old.scrollTop]:null;
   $('dag').innerHTML=M.all.length?`<div class="dagwrap">${svg}</div>`:'<p class="empty">表示するオブジェクトがありません（まだコミットがない、またはフィルタで隠れています）</p>';
