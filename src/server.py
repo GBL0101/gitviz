@@ -235,6 +235,10 @@ class Repo:
             refs[f] = v if v.startswith('ref: ') else (v.split()[0] if v else '')
         return refs
 
+    def ref_locations(self, refs):
+        """参照の実体が、個別のファイル（loose）か、packed-refs の1行（packed）か"""
+        return {n: ('loose' if os.path.isfile(self.g(n)) else 'packed') for n in refs}
+
     def read_index(self):
         index, status = {}, []
         if self.bare:
@@ -308,7 +312,7 @@ class Repo:
         shown, truncated = self.limit(types, index)
         return {
             'types': types, 'shown': sorted(shown), 'reach': sorted(reach & shown), 'reflog': sorted(relog & shown),
-            'refs': refs, 'index': index, 'status': status, 'logs': self.read_new_logs(),
+            'refs': refs, 'refloc': self.ref_locations(refs), 'index': index, 'status': status, 'logs': self.read_new_logs(),
             'loose': loose, 'packs': packs, 'total': len(types),
             'commits': sum(1 for t in types.values() if t == 'commit'), 'truncated': truncated,
             'rebase': os.path.isdir(self.g('rebase-merge')) or os.path.isdir(self.g('rebase-apply')),
@@ -669,6 +673,7 @@ class Hub:
             for k in ('shown', 'reach', 'reflog', 'refs', 'index', 'status', 'logs', 'loose', 'packs',
                       'total', 'commits', 'truncated', 'rebase'):
                 entry[k] = snap[k]
+            entry['refloc'] = snap.get('refloc')
             self.prev = {k: snap[k] for k in ('types', 'packs') + self.COMPARE}
             self.prev['past'] = bool(snap.get('past'))
             self.history.append(entry)

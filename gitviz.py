@@ -235,6 +235,10 @@ class Repo:
             refs[f] = v if v.startswith('ref: ') else (v.split()[0] if v else '')
         return refs
 
+    def ref_locations(self, refs):
+        """参照の実体が、個別のファイル（loose）か、packed-refs の1行（packed）か"""
+        return {n: ('loose' if os.path.isfile(self.g(n)) else 'packed') for n in refs}
+
     def read_index(self):
         index, status = {}, []
         if self.bare:
@@ -308,7 +312,7 @@ class Repo:
         shown, truncated = self.limit(types, index)
         return {
             'types': types, 'shown': sorted(shown), 'reach': sorted(reach & shown), 'reflog': sorted(relog & shown),
-            'refs': refs, 'index': index, 'status': status, 'logs': self.read_new_logs(),
+            'refs': refs, 'refloc': self.ref_locations(refs), 'index': index, 'status': status, 'logs': self.read_new_logs(),
             'loose': loose, 'packs': packs, 'total': len(types),
             'commits': sum(1 for t in types.values() if t == 'commit'), 'truncated': truncated,
             'rebase': os.path.isdir(self.g('rebase-merge')) or os.path.isdir(self.g('rebase-apply')),
@@ -669,6 +673,7 @@ class Hub:
             for k in ('shown', 'reach', 'reflog', 'refs', 'index', 'status', 'logs', 'loose', 'packs',
                       'total', 'commits', 'truncated', 'rebase'):
                 entry[k] = snap[k]
+            entry['refloc'] = snap.get('refloc')
             self.prev = {k: snap[k] for k in ('types', 'packs') + self.COMPARE}
             self.prev['past'] = bool(snap.get('past'))
             self.history.append(entry)
@@ -934,7 +939,9 @@ main{padding:14px 18px 40px}
 .dag.snapmode .nd.in-snap rect{fill:var(--ink)!important;stroke:var(--ink)!important}.dag.snapmode .nd.in-snap text{fill:var(--bg)!important}
 .dag.snapmode .nd.n-sel rect{stroke:var(--ac)!important;stroke-width:3.2!important}
 .dag.snapmode .nd.hov rect{stroke:var(--ac)!important;stroke-width:2.8}
-.dag .lbl text{font-size:11px;font-weight:700;font-family:var(--mono)}.dag .lbl rect{stroke-width:1.4}
+.dag .lbl{cursor:pointer}.dag .lbl text{font-size:11px;font-weight:700;font-family:var(--mono)}.dag .lbl rect{stroke-width:1.4}
+.dag .rl{stroke:var(--mut);stroke-width:1.3;fill:none}.dag .rl.hd{stroke:var(--ac);stroke-width:1.6}.dag .mk{fill:var(--mut)}
+.dag .rl.lit{stroke:var(--ac);stroke-width:2.4}.dag .lbl.lit rect{stroke:var(--ac)!important;stroke-width:2.6}
 .dag .lb-b rect{fill:var(--ink);stroke:var(--ink)}.dag .lb-b text{fill:var(--bg)}
 .dag .lb-r rect{fill:var(--bg);stroke:var(--ink)}.dag .lb-r text{fill:var(--ink)}
 .dag .lb-t rect{fill:var(--bg);stroke:var(--ink);stroke-dasharray:3 2}.dag .lb-t text{fill:var(--ink)}
@@ -978,6 +985,7 @@ main{padding:14px 18px 40px}
 <span><i style="border:1.5px dashed var(--mut)"></i>reflog だけが覚えている</span>
 <span><i style="border:1.5px dotted var(--mut)"></i>どこからも辿れない</span>
 <span><i style="border:1.8px dotted var(--ink);background:var(--pan)"></i>インデックスだけが指す</span>
+<span><b style="color:var(--ac)">HEAD</b> → <b>main</b> → コミット：参照ファイルが指す先（札をクリックで実体）</span>
 <span>一度描いたノードは位置が変わりません（新しいものは各列の下に追加）</span>
 </div>
 <p class="info" id="info"></p>
@@ -1026,23 +1034,56 @@ function namesOf(h,commits){const by={};commits.forEach(c=>{const p=pathsIn(c)[h
 function closure(c){const R=new Set([c]);
   const go=t=>{if(!O[t]||R.has(t))return;R.add(t);if(O[t].t==='tree')O[t].e.forEach(([n,ty,h])=>{if(ty==='tree')go(h);else R.add(h);});};
   if(O[c]&&O[c].tree)go(O[c].tree);return R;}
-function labels(refs){      // コミット（またはタグ）-> 付けるラベル
+function labels(refs){      // コミット（またはタグ）-> そこを指す参照の札。並びは「その他…、HEAD、HEAD が指すブランチ」（右ほどコミットに近い）
   const m={},head=refs.HEAD||'',hb=head.startsWith('ref: ')?head.slice(5):null;
-  const add=(h,t,c)=>{if(h&&!h.startsWith('ref:'))(m[h]=m[h]||[]).push({t,c});};
+  const add=(h,item)=>{if(h&&!String(h).startsWith('ref:'))(m[h]=m[h]||[]).push(item);};
   Object.entries(refs).forEach(([n,v])=>{
     if(n==='HEAD')return;
-    if(SPECIAL.includes(n)){add(v,n,'lb-x');return;}
+    if(SPECIAL.includes(n)){add(v,{t:n,c:'lb-x',ref:n});return;}
     if(n.endsWith('/HEAD')&&String(v).startsWith('ref:'))return;
-    let t=n.replace(/^refs\/(heads|remotes|tags)\//,'').replace(/^refs\//,'');
-    let c=n.startsWith('refs/heads/')?'lb-b':n.startsWith('refs/remotes/')?'lb-r':n.startsWith('refs/tags/')?'lb-t':'lb-s';
-    if(n===hb){t='HEAD → '+t;c='lb-h';}add(v,t,c);});
-  if(!hb&&head)add(head,'HEAD（detached）','lb-h');
+    const t=n.replace(/^refs\/(heads|remotes|tags)\//,'').replace(/^refs\//,'');
+    const c=n.startsWith('refs/heads/')?'lb-b':n.startsWith('refs/remotes/')?'lb-r':n.startsWith('refs/tags/')?'lb-t':'lb-s';
+    add(v,{t,c,ref:n,cur:n===hb});});
+  if(hb){if(refs[hb])add(refs[hb],{t:'HEAD',c:'lb-h',ref:'HEAD',head:true});}
+  else if(head)add(head,{t:'HEAD',c:'lb-h',ref:'HEAD',head:true,detached:true});
+  const rank=l=>l.cur?3:l.head?2:1;
+  Object.values(m).forEach(ls=>ls.sort((a,b)=>rank(a)-rank(b)));
   return m;}
 const pillW=t=>Math.round(t.length*6.9+14);
-const LBW_MAX=360;
-function fitLabels(ls){     // ラベル欄に収まらない分は「+N」にまとめる
-  let w=14,out=[];for(const l of ls){const lw=pillW(l.t)+4;if(w+lw>LBW_MAX-40&&out.length){out.push({t:`+${ls.length-out.length}`,c:'lb-s'});break;}w+=lw;out.push(l);}return out;}
-
+const LBW_MAX=380,GAP_HEAD=20;
+const rowWidth=ls=>ls.reduce((a,l,i)=>a+pillW(l.t)+(l.head&&ls[i+1]&&ls[i+1].cur?GAP_HEAD:6),0)+12;
+function fitLabels(ls){     // 欄に収まらない分は左から「+N」にまとめる（HEAD とそのブランチは必ず残す）
+  const out=ls.slice();const hid=[];
+  while(out.length>1&&rowWidth(out)>LBW_MAX-40&&!(out[0].head||out[0].cur))hid.push(out.shift());
+  if(hid.length)out.unshift({t:`+${hid.length}`,c:'lb-s',ref:'',more:hid});
+  return out;}
+function refLoc(n,e){
+  if(n==='HEAD'||SPECIAL.includes(n))return `.git/${n}`;
+  if(e.refloc&&e.refloc[n])return e.refloc[n]==='packed'?'.git/packed-refs の1行':`.git/${n}`;
+  return e.past?'（過去の再構成のため不明）':`.git/${n}（または .git/packed-refs の1行）`;}
+function refChain(n,e){     // 参照を辿る：[{name, value}] … 最後はオブジェクト
+  const out=[];let cur=n,g=0;
+  while(cur&&g++<6){const v=e.refs[cur];if(v==null)break;out.push({name:cur,value:v});
+    if(String(v).startsWith('ref: '))cur=v.slice(5);else break;}
+  return out;}
+function refMeaning(n,e){
+  const v=e.refs[n]||'',hb=(e.refs.HEAD||'').startsWith('ref: ')?e.refs.HEAD.slice(5):null;
+  if(n==='HEAD')return v.startsWith('ref: ')?`「今いるブランチは ${esc(v.slice(16)||v.slice(5))}」という意味。コミットすると、ここに書かれたブランチのファイルが新しいハッシュで上書きされる。`:'ハッシュが直接入っている（detached HEAD）。この状態でコミットすると HEAD だけが進み、どのブランチも動かない。';
+  if(n.startsWith('refs/heads/'))return n===hb?'今 HEAD が指しているブランチ。コミットするたびに、このファイルが新しいコミットのハッシュで上書きされる。':'今は HEAD が指していないので、コミットしてもこのファイルは書き換わらない（switch でこのブランチに移ると動くようになる）。';
+  if(n.startsWith('refs/tags/'))return (O[v]&&O[v].t==='tag'?'注釈付きタグ：tag オブジェクトのハッシュが書かれている。':'軽量タグ：コミットのハッシュが直接書かれている。')+'タグは自分で付け直さない限り動かない目印。';
+  if(n.startsWith('refs/remotes/'))return '最後に fetch・push したときの、相手側のブランチの位置の記録。自分のコミットでは動かない。';
+  if(n==='ORIG_HEAD')return 'merge・reset・rebase・stash が、HEAD を大きく動かす直前の位置を書いておく退避場所。git reset --hard ORIG_HEAD で操作を取り消せる。1つしか覚えない。';
+  if(n==='MERGE_HEAD')return 'コンフリクトで止まっているマージの相手。解決して commit すると2つ目の親になる。';
+  if(n==='FETCH_HEAD')return '直前の fetch で取ってきたブランチの先端。';
+  if(n==='refs/stash')return 'git stash で退避した変更（WIP コミット）のハッシュ。';
+  return '';}
+function describeRef(n,e){
+  const ch=refChain(n,e);if(!ch.length)return '';
+  let s=ch.map(x=>`<b>${esc(x.name==='HEAD'?'HEAD':x.name.replace(/^refs\/(heads|remotes|tags)\//,''))}</b>（実体 <code>${esc(refLoc(x.name,e))}</code>）の中身は <code>${esc(String(x.value).startsWith('ref:')?x.value:s7(x.value)+'…')}</code>`).join(' → ');
+  const last=ch[ch.length-1].value;const o=O[last];
+  if(o&&o.t==='tag')s+=` → tag オブジェクト（${esc(o.n)}）→ commit <b class="m">${s7(o.o)}</b>「${esc((O[o.o]||{}).s||'')}」`;
+  else if(o&&o.t==='commit')s+=` → commit「${esc(o.s)}」`;
+  return s+'。 '+refMeaning(n,e)+' クリックで実体を表示。';}
 // ================================================================ 全履歴で共通の配置（一度置いたノードは動かさない。上が古く、下に追加）
 const GP={},ROWS={},GPATH={},GDEPTH={},LAID=new Set();let GMAXD=0,GLBW=100;
 function layoutEntry(e){
@@ -1060,7 +1101,7 @@ function layoutEntry(e){
   old.forEach(c=>{shown.filter(t=>O[t].t==='tag'&&O[t].o===c).forEach(place);place(c);visit(O[c].tree);});
   const ord={commit:0,tag:1,tree:2,blob:3};
   shown.filter(h=>!(h in GP)).sort((a,b)=>ord[O[a].t]-ord[O[b].t]).forEach(place);
-  Object.values(labels(e.refs)).forEach(ls=>{GLBW=Math.min(LBW_MAX,Math.max(GLBW,fitLabels(ls).reduce((a,l)=>a+pillW(l.t)+4,0)+14));});
+  Object.values(labels(e.refs)).forEach(ls=>{GLBW=Math.min(LBW_MAX,Math.max(GLBW,rowWidth(fitLabels(ls))+8));});
 }
 const CW=i=>i===0?210:150,GAP=30,ARC=50,RH=30,NH=24,TOP=40;
 function build(e){
@@ -1118,9 +1159,15 @@ function render(e){
   let svg=`<svg class="dag" width="${M.W}" height="${M.H}" viewBox="0 0 ${M.W} ${M.H}" role="img" aria-label="オブジェクトと、その指し合う関係のグラフ">`;
   M.heads.forEach((t,k)=>{svg+=`<text class="chd" x="${M.XS[k]}" y="22">${esc(t)}</text>`;});
   M.E.forEach((ed,i)=>{svg+=`<path class="ed${ed.k==='p'?' pa':''}" data-i="${i}" d="${edgePath(ed,M)}"/>`;});
-  Object.entries(M.labels).forEach(([h,ls])=>{const p=M.pos[h];if(!p)return;let x=GLBW-6;
-    fitLabels(ls).reverse().forEach(l=>{const w=pillW(l.t);x-=w;
-      svg+=`<g class="lbl ${l.c}" transform="translate(${x},${p.y+2})"><title>${esc(ls.map(z=>z.t).join('\n'))}</title><rect width="${w}" height="20" rx="10"/><text x="${w/2}" y="14" text-anchor="middle">${esc(l.t)}</text></g>`;x-=4;});});
+  svg+='<defs><marker id="rarrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="mk" d="M0 0L10 5L0 10z"/></marker></defs>';
+  Object.entries(M.labels).forEach(([h,ls])=>{const p=M.pos[h];if(!p)return;
+    const items=fitLabels(ls),y=p.y+2,cy=y+10;let x=GLBW-6;
+    svg+=`<path class="rl" data-row="${h}" d="M${x} ${cy}L${M.XS[0]-4} ${cy}" marker-end="url(#rarrow)"/>`;
+    for(let i=items.length-1;i>=0;i--){const l=items[i],w=pillW(l.t);x-=w;
+      const tip=l.more?l.more.map(z=>z.t).join('\n'):(l.ref||'');
+      svg+=`<g class="lbl ${l.c}" data-ref="${esc(l.ref||'')}" data-row="${h}" transform="translate(${x},${y})"><title>${esc(tip)}</title><rect width="${w}" height="20" rx="10"/><text x="${w/2}" y="14" text-anchor="middle">${esc(l.t)}</text></g>`;
+      const prev=items[i-1];
+      if(prev&&prev.head&&l.cur){svg+=`<path class="rl hd" data-row="${h}" d="M${x-GAP_HEAD+2} ${cy}L${x-3} ${cy}" marker-end="url(#rarrow)"/>`;x-=GAP_HEAD;}else x-=6;}});
   M.all.forEach(h=>{const p=M.pos[h];let cl='nd';
     if(newset.has(h))cl+=' n-new';
     if(!M.reach.has(h))cl+=M.idxv.has(h)?' n-ix':M.relog.has(h)?' n-rl':' n-ur';
@@ -1172,9 +1219,16 @@ function render(e){
     else if(S.snap){$('info').innerHTML=`コミット <b class="m">${s7(S.snap)}</b>「${esc(O[S.snap].s)}」時点のスナップショットだけを塗っています（commit 1・tree ${cnt.tree||0}・blob ${cnt.blob||0}）。薄いノードは、このコミットからは辿れないもの。<button type="button" class="back" id="back">変化の表示に戻る</button>`;$('back').onclick=leaveSnap;}
     else if(S.selC)$('info').innerHTML=(M.cut?`<b>古いコミット ${M.cut}個を省略中</b>（表示コミット数で変更）。`:'')+`朱色＝この変化で増えたもの。太線＝今いるコミット <b class="m">${s7(S.selC)}</b>「${esc(O[S.selC].s)}」のスナップショット（tree ${cnt.tree||0}・blob ${cnt.blob||0}）。<b>コミットをクリックすると、そのコミット時点のノードだけを塗ります。</b>ほかのノードはクリックで中身を表示。`;
     else $('info').textContent='';}
-  svgEl.addEventListener('mouseover',ev=>{const g=ev.target.closest('.nd');if(g)apply(g.dataset.h);});
+  const litRef=(ref,row)=>{svgEl.querySelectorAll('.lit').forEach(x=>x.classList.remove('lit'));if(!ref&&!row)return;
+    const set=new Set([ref]);const hb=(e.refs.HEAD||'').startsWith('ref: ')?e.refs.HEAD.slice(5):null;if(ref==='HEAD'&&hb)set.add(hb);
+    svgEl.querySelectorAll(`[data-row="${row}"]`).forEach(x=>{if(x.classList.contains('lbl')?set.has(x.dataset.ref):(x.classList.contains('hd')?set.has('HEAD'):true))x.classList.add('lit');});};
+  svgEl.addEventListener('mouseover',ev=>{const lb=ev.target.closest('.lbl');
+    if(lb){apply(lb.dataset.row);litRef(lb.dataset.ref,lb.dataset.row);const r=lb.dataset.ref;
+      $('info').innerHTML=r?describeRef(r,e):'ここにまとめた参照：'+esc(lb.querySelector('title').textContent.split('\n').join('、'));return;}
+    litRef(null,null);const g=ev.target.closest('.nd');if(g)apply(g.dataset.h);});
   svgEl.addEventListener('mouseleave',()=>apply(null));
-  svgEl.addEventListener('click',ev=>{const g=ev.target.closest('.nd');
+  svgEl.addEventListener('click',ev=>{const lb=ev.target.closest('.lbl');if(lb){if(lb.dataset.ref)showRefDetail(lb.dataset.ref,e);return;}
+    const g=ev.target.closest('.nd');
     if(!g){if(S.snap)leaveSnap();return;}
     const h=g.dataset.h,o=O[h];
     if(o.t==='commit'){S.selC=h;S.snap=h;}else if(o.t==='tag'&&O[o.o]){S.selC=o.o;S.snap=o.o;}
@@ -1215,6 +1269,18 @@ async function showDetail(h){
 <pre>${esc(j.body)}</pre>`;
     $('dx').onclick=()=>{d.hidden=true;S.pick=null;};
   }catch(err){d.textContent='取得できませんでした: '+err;}}
+
+function showRefDetail(n,e){
+  const d=$('detail');d.hidden=false;const ch=refChain(n,e);if(!ch.length){d.textContent='その参照はありません';return;}
+  const v=e.refs[n],loc=refLoc(n,e),packed=e.refloc&&e.refloc[n]==='packed';
+  const body=packed?`${v} ${n}`:`${v}`;
+  const chain=ch.map(x=>`<code>${esc(x.name)}</code>`).join(' → ');
+  const last=ch[ch.length-1].value,o=O[last];
+  let end='';if(o&&o.t==='tag')end=` → tag オブジェクト <code>${s7(last)}</code> → commit <code>${s7(o.o)}</code>「${esc((O[o.o]||{}).s||'')}」`;else if(o)end=` → ${o.t} <code>${s7(last)}</code>${o.t==='commit'?'「'+esc(o.s)+'」':''}`;
+  d.innerHTML=`<button type="button" class="btn x" id="dx">閉じる</button><h3><span class="ty tag" style="border-style:solid">参照</span><span class="m">${esc(n)}</span></h3>
+<dl><dt>実体の場所</dt><dd><code>${esc(loc)}</code></dd><dt>辿ると</dt><dd>${chain}${end}</dd><dt>意味</dt><dd>${refMeaning(n,e)}</dd></dl>
+<pre>${esc(body)}${packed?'\n（packed-refs の中の、この参照の行）':'\n（ファイルの中身。これだけのテキストファイル）'}</pre>`;
+  $('dx').onclick=()=>{d.hidden=true;};}
 
 // ================================================================ 履歴
 function renderTL(){
