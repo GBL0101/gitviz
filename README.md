@@ -1,0 +1,2 @@
+# gitviz
+visualize .git/objects/
