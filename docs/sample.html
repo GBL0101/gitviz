@@ -265,19 +265,31 @@ function describeRef(n,e){
   return s+'。 '+refMeaning(n,e)+' クリックで実体を表示。';}
 // ================================================================ 全履歴で共通の配置（一度置いたノードは動かさない。上が古く、下に追加）
 const GP={},ROWS={},GPATH={},GDEPTH={},LAID=new Set();let GMAXD=0,GLBW=100;
+// CONF：コミットから辿って深さが確かめられたもの。GUESS：コミットから辿れないときに推定した深さ・名前（あとで確かめられたら直す）
+const CONF=new Set(),GUESS=new Set();
 // レーン（コミットを描く縦の列）：ブランチごとに1本。一度決めたら変えない
 const LANE={},LANE_OF={},LANE_TIP=[],HASCHILD=new Set();let NLANES=0;
 const refKey=n=>n.startsWith('refs/heads/')?n.slice(11):n.startsWith('refs/remotes/')?n.split('/').slice(3).join('/'):null;
 function layoutEntry(e){
   if(LAID.has(e.id))return;LAID.add(e.id);
   const shown=e.shown.filter(h=>O[h]),commits=shown.filter(h=>O[h].t==='commit'),old=topo(commits).reverse();
-  const walk=(t,pre,d)=>{if(!O[t]||O[t].t!=='tree')return;if(!(t in GDEPTH)){GPATH[t]=pre||'/';GDEPTH[t]=d;}
-    for(const [n,ty,h] of O[t].e){if(ty==='tree'){if(!(h in GDEPTH))walk(h,pre+n+'/',d+1);}else if(!(h in GPATH))GPATH[h]=pre+n;}};
+  // コミットのルート tree から辿った深さが正しい深さ。初めて確かめられたときに、推定の値を上書きする
+  const walk=(t,pre,d)=>{if(!O[t]||O[t].t!=='tree'||CONF.has(t))return;CONF.add(t);GUESS.delete(t);GPATH[t]=pre||'/';GDEPTH[t]=d;
+    for(const [n,ty,h] of O[t].e){if(ty==='tree')walk(h,pre+n+'/',d+1);else if(!(h in GPATH)||GUESS.has(h)){GPATH[h]=pre+n;GUESS.delete(h);}}};
   old.forEach(c=>walk(O[c].tree,'',0));
+  // コミットから辿れない tree（merge の途中で commit より先に書かれた tree、write-tree で作った tree など）は、
+  // ほかの tree に含まれていない一番上の tree を深さ0として推定する
+  const guess=(t,pre,d)=>{if(!O[t]||O[t].t!=='tree'||t in GDEPTH)return;GUESS.add(t);GPATH[t]=pre||'/';GDEPTH[t]=d;
+    for(const [n,ty,h] of O[t].e){if(ty==='tree')guess(h,pre+n+'/',d+1);else if(!(h in GPATH)){GPATH[h]=pre+n;GUESS.add(h);}}};
+  const sub=new Set();shown.forEach(h=>{if(O[h].t==='tree')O[h].e.forEach(([,ty,c])=>{if(ty==='tree')sub.add(c);});});
+  shown.forEach(h=>{if(O[h].t==='tree'&&!(h in GDEPTH)&&!sub.has(h))guess(h,'',0);});
   for(const [p,h] of Object.entries(e.index||{}))if(!(h in GPATH))GPATH[h]=p.replace(/  \[stage \d\]$/,'');
   shown.forEach(h=>{if(O[h].t==='tree')GMAXD=Math.max(GMAXD,Math.min(7,GDEPTH[h]||0));});
   const key=h=>{const t=O[h].t;return t==='commit'||t==='tag'?'c':t==='blob'?'b':'t'+Math.min(7,GDEPTH[h]||0);};
-  const place=h=>{if(h in GP||!O[h])return;const k=key(h);ROWS[k]=ROWS[k]||0;GP[h]={k,r:ROWS[k]++};};
+  // 一度置いたノードは動かさない。ただし推定の深さで置いた tree は、本当の深さが分かって列が違えば、正しい列の下に置き直す
+  const place=h=>{if(!O[h])return;const k=key(h);
+    if(h in GP){if(!(GP[h].prov&&CONF.has(h)))return;delete GP[h].prov;if(GP[h].k===k)return;}
+    ROWS[k]=ROWS[k]||0;GP[h]={k,r:ROWS[k]++};if(O[h].t==='tree'&&!CONF.has(h))GP[h].prov=true;};
   const seen=new Set();
   const visit=t=>{if(!O[t]||seen.has(t))return;seen.add(t);place(t);if(O[t].t==='tree')O[t].e.forEach(([n,ty,h])=>{if(ty==='tree')visit(h);else place(h);});};
   old.forEach(c=>{shown.filter(t=>O[t].t==='tag'&&O[t].o===c).forEach(place);place(c);visit(O[c].tree);});
